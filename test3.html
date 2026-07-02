@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>红色文物守护者 - 扫码听讲解</title>
+    <style>
+        body {
+            font-family: "Microsoft YaHei", sans-serif;
+            background-color: #f4f4f4;
+            text-align: center;
+            padding: 20px;
+            /* 防止手机长按出现菜单 */
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            -khtml-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+            user-select: none;
+        }
+        .container {
+            max-width: 800px;
+            margin: auto;
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #c70000;
+        }
+        #webcam-container {
+            margin: 20px auto;
+            border: 2px solid #ccc;
+            width: 300px;
+            height: 300px;
+            position: relative;
+        }
+        #label-container div {
+            font-size: 18px;
+            padding: 8px;
+            margin: 5px 0;
+            background-color: #eee;
+            border-radius: 5px;
+        }
+        button {
+            background-color: #c70000;
+            color: white;
+            border: none;
+            padding: 15px 25px; /* 手机上按钮做大一点 */
+            font-size: 18px;
+            cursor: pointer;
+            border-radius: 5px;
+            margin: 10px;
+        }
+        button:hover {
+            background-color: #a50000;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        #activateBtn {
+            background-color: #28a745; /* 激活按钮用绿色 */
+            animation: pulse 1.5s infinite; /* 呼吸灯效果 */
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(40, 167, 69, 0.7); }
+            70% { box-shadow: 0 0 0 20px rgba(40, 167, 69, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(40, 167, 69, 0); }
+        }
+        #status {
+            font-size: 16px;
+            color: #666;
+            margin-bottom: 10px;
+            min-height: 24px;
+        }
+        #story-container {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #fff8e1;
+            border-left: 5px solid #ffc107;
+            text-align: left;
+            display: none;
+        }
+        #voice-controls {
+            margin-top: 10px;
+            text-align: center;
+        }
+        .footer {
+            margin-top: 20px;
+            font-size: 12px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏛️ 红色文物守护者 🏛️</h1>
+        <p>对准“劳动大学通行证章”，AI将为您讲解！</p>
+        
+        <!-- 状态提示 -->
+        <div id="status">请点击下方按钮激活语音功能</div>
+        
+        <!-- 新增：激活语音按钮（手机必备） -->
+        <button id="activateBtn" onclick="activateAudio()">🔊 点击激活语音</button>
+        
+        <button id="startBtn" onclick="init()" disabled>开启摄像头</button>
+        <button onclick="resetStory()">重置</button>
+        
+        <div id="webcam-container"></div>
+        
+        <div id="label-container"></div>
+        
+        <div id="story-container">
+            <h3>📜 文物故事：劳动大学通行证章</h3>
+            <p id="story-text">
+                这是1949年中共中央机关及中央军委机关人员出入香山时使用的圆形金属质通行证章，直径2.3厘米。
+                当年的党中央迁入北平，为了保密和安全，中央机关对外统称为“劳动大学”，简称“劳大”。这枚印章正面印有“七一”字样，反面带编号，没有任何其他文字或标志。它见证了中国共产党人“进京赶考”的初心，体现了谦虚谨慎、不骄不躁的优良作风。
+            </p>
+            <div id="voice-controls">
+                <button id="playBtn" onclick="playStory()" disabled>🔊 播放讲解</button>
+                <button id="pauseBtn" onclick="pauseStory()" disabled>⏸️ 暂停</button>
+                <button id="resumeBtn" onclick="resumeStory()" disabled>▶️ 继续</button>
+            </div>
+        </div>
+
+        <div class="footer">
+            技术支持：TensorFlow.js + Web Speech API
+        </div>
+    </div>
+
+    <!-- 引入TensorFlow.js和Teachable Machine库 -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.4/dist/teachablemachine-image.min.js"></script>
+
+    <script>
+        // --- 全局变量定义 ---
+        const URL = ""; // 因为文件都在同一级目录，留空即可
+        let model, webcam, labelContainer, maxPredictions;
+        
+        // 语音合成对象
+        let speech = window.speechSynthesis;
+        let utterance = null;
+        let isRecognized = false;
+        let audioActivated = false; // 新增：音频激活锁
+
+        // --- 新增：激活音频函数 ---
+        function activateAudio() {
+            // 尝试播放一个空的音频上下文，或者一个极短的静音
+            // 这是为了“欺骗”浏览器，让它认为用户进行了交互
+            const silentUtterance = new SpeechSynthesisUtterance("");
+            speech.speak(silentUtterance);
+            
+            audioActivated = true;
+            document.getElementById('status').innerText = "✅ 语音已激活！现在可以开启摄像头了。";
+            document.getElementById('activateBtn').style.display = 'none'; // 隐藏激活按钮
+            document.getElementById('startBtn').disabled = false; // 解锁摄像头按钮
+            console.log("音频环境已激活");
+        }
+
+        // --- 模型加载与摄像头启动 ---
+        async function init() {
+            if (!audioActivated) {
+                alert("请先点击上方『激活语音』按钮！");
+                return;
+            }
+            document.getElementById('startBtn').disabled = true;
+            const modelURL = URL + "model.json";
+            const metadataURL = URL + "metadata.json";
+
+            try {
+                model = await tmImage.load(modelURL, metadataURL);
+                maxPredictions = model.getTotalClasses();
+
+                const flip = true;
+                webcam = new tmImage.Webcam(300, 300, flip);
+                await webcam.setup();
+                await webcam.play();
+                window.requestAnimationFrame(loop);
+
+                document.getElementById("webcam-container").appendChild(webcam.canvas);
+                labelContainer = document.getElementById("label-container");
+                for (let i = 0; i < maxPredictions; i++) {
+                    labelContainer.appendChild(document.createElement("div"));
+                }
+                document.getElementById('status').innerText = "📷 摄像头已开启，请对准徽章...";
+            } catch (error) {
+                console.error("初始化失败:", error);
+                alert("无法启动摄像头或加载模型，请检查文件路径或浏览器权限。");
+                document.getElementById('startBtn').disabled = false;
+            }
+        }
+
+        async function loop() {
+            webcam.update();
+            await predict();
+            window.requestAnimationFrame(loop);
+        }
+
+        // --- 预测逻辑 ---
+        async function predict() {
+            const prediction = await model.predict(webcam.canvas);
+            
+            for (let i = 0; i < maxPredictions; i++) {
+                const className = prediction[i].className;
+                const probability = prediction[i].probability.toFixed(2);
+                const classPrediction = className + ": " + (probability * 100).toFixed(1) + "%";
+                labelContainer.childNodes[i].innerHTML = classPrediction;
+
+                // 核心逻辑：识别到目标且置信度大于85%
+                if (className === 'laodaxue' && probability > 0.85 && !isRecognized) {
+                    isRecognized = true;
+                    document.getElementById('story-container').style.display = 'block';
+                    document.getElementById('playBtn').disabled = false;
+                    document.getElementById('status').innerText = "✅ 识别成功！正在播放语音...";
+                    
+                    // 自动播放语音
+                    playStory();
+                }
+            }
+        }
+
+        // --- 语音控制函数 ---
+        function playStory() {
+            if (!audioActivated) {
+                alert("请先点击『激活语音』按钮！");
+                return;
+            }
+
+            if (speech.speaking) {
+                speech.cancel();
+            }
+
+            const text = document.getElementById('story-text').innerText;
+            utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'zh-CN';
+            utterance.rate = 1.0;
+            utterance.pitch = 1.0;
+            utterance.volume = 1.0;
+
+            utterance.onend = () => {
+                console.log('语音播放结束');
+                setVoiceButtons(false);
+            };
+
+            speech.speak(utterance);
+            setVoiceButtons(true);
+        }
+
+        function pauseStory() {
+            if (speech.speaking && !speech.paused) {
+                speech.pause();
+                setVoiceButtons(false, true);
+            }
+        }
+
+        function resumeStory() {
+            if (speech.paused) {
+                speech.resume();
+                setVoiceButtons(true);
+            }
+        }
+
+        function setVoiceButtons(isPlaying, isPaused = false) {
+            document.getElementById('playBtn').disabled = isPlaying || isPaused;
+            document.getElementById('pauseBtn').disabled = !isPlaying;
+            document.getElementById('resumeBtn').disabled = !isPaused;
+        }
+
+        // --- 重置函数 ---
+        function resetStory() {
+            if (speech.speaking) {
+                speech.cancel();
+            }
+            document.getElementById('story-container').style.display = 'none';
+            setVoiceButtons(false);
+            isRecognized = false;
+            labelContainer.innerHTML = '';
+            document.getElementById('status').innerText = "已重置，请对准徽章重新识别";
+            console.log("已重置");
+        }
+
+        // --- 初始化语音引擎 ---
+        window.speechSynthesis.onvoiceschanged = function() {
+            console.log("语音列表已加载");
+        };
+    </script>
+</body>
+</html>
