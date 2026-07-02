@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>红色文物守护者 - AI语音讲解</title>
+    <style>
+        body {
+            font-family: "Microsoft YaHei", sans-serif;
+            background-color: #f4f4f4;
+            text-align: center;
+            padding: 20px;
+        }
+        .container {
+            max-width: 800px;
+            margin: auto;
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #c70000;
+        }
+        #webcam-container {
+            margin: 20px auto;
+            border: 2px solid #ccc;
+            width: 300px;
+            height: 300px;
+            position: relative;
+        }
+        #label-container div {
+            font-size: 18px;
+            padding: 8px;
+            margin: 5px 0;
+            background-color: #eee;
+            border-radius: 5px;
+        }
+        button {
+            background-color: #c70000;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            border-radius: 5px;
+            margin: 5px;
+        }
+        button:hover {
+            background-color: #a50000;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        #story-container {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #fff8e1;
+            border-left: 5px solid #ffc107;
+            text-align: left;
+            display: none;
+        }
+        #voice-controls {
+            margin-top: 10px;
+            text-align: center;
+        }
+        .footer {
+            margin-top: 20px;
+            font-size: 12px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏛️ 红色文物守护者 🏛️</h1>
+        <p>对准“劳动大学通行证章”，AI将为您自动讲解！</p>
+        
+        <button id="startBtn" onclick="init()">开启摄像头</button>
+        <button onclick="resetStory()">重置</button>
+        
+        <div id="webcam-container"></div>
+        
+        <div id="label-container"></div>
+        
+        <div id="story-container">
+            <h3>📜 文物故事：劳动大学通行证章</h3>
+            <p id="story-text">
+                这是1949年中共中央机关及中央军委机关人员出入香山时使用的圆形金属质通行证章，直径2.3厘米。
+                当年的党中央迁入北平，为了保密和安全，中央机关对外统称为“劳动大学”，简称“劳大”。这枚印章正面印有“七一”字样，反面带编号，没有任何其他文字或标志。它见证了中国共产党人“进京赶考”的初心，体现了谦虚谨慎、不骄不躁的优良作风。
+            </p>
+            <div id="voice-controls">
+                <button id="playBtn" onclick="playStory()" disabled>🔊 播放讲解</button>
+                <button id="pauseBtn" onclick="pauseStory()" disabled>⏸️ 暂停</button>
+                <button id="resumeBtn" onclick="resumeStory()" disabled>▶️ 继续</button>
+            </div>
+        </div>
+
+        <div class="footer">
+            技术支持：TensorFlow.js + Web Speech API
+        </div>
+    </div>
+
+    <!-- 引入TensorFlow.js和Teachable Machine库 -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.4/dist/teachablemachine-image.min.js"></script>
+
+    <script>
+        // --- 全局变量定义 ---
+        const URL = "./tm-my-image-model/";
+        let model, webcam, labelContainer, maxPredictions;
+        
+        // 语音合成对象
+        let speech = window.speechSynthesis;
+        let utterance = null; // 用于存储当前的语音实例
+        let isRecognized = false; // 防止重复触发的锁
+
+        // --- 模型加载与摄像头启动 ---
+        async function init() {
+            document.getElementById('startBtn').disabled = true;
+            const modelURL = URL + "model.json";
+            const metadataURL = URL + "metadata.json";
+
+            try {
+                model = await tmImage.load(modelURL, metadataURL);
+                maxPredictions = model.getTotalClasses();
+
+                const flip = true;
+                webcam = new tmImage.Webcam(300, 300, flip);
+                await webcam.setup();
+                await webcam.play();
+                window.requestAnimationFrame(loop);
+
+                document.getElementById("webcam-container").appendChild(webcam.canvas);
+                labelContainer = document.getElementById("label-container");
+                for (let i = 0; i < maxPredictions; i++) {
+                    labelContainer.appendChild(document.createElement("div"));
+                }
+                console.log("模型加载成功，摄像头已开启。");
+            } catch (error) {
+                console.error("初始化失败:", error);
+                alert("无法启动摄像头或加载模型，请检查文件路径或浏览器权限。");
+                document.getElementById('startBtn').disabled = false;
+            }
+        }
+
+        async function loop() {
+            webcam.update();
+            await predict();
+            window.requestAnimationFrame(loop);
+        }
+
+        // --- 预测逻辑 ---
+        async function predict() {
+            const prediction = await model.predict(webcam.canvas);
+            
+            for (let i = 0; i < maxPredictions; i++) {
+                const className = prediction[i].className;
+                const probability = prediction[i].probability.toFixed(2);
+                const classPrediction = className + ": " + (probability * 100).toFixed(1) + "%";
+                labelContainer.childNodes[i].innerHTML = classPrediction;
+
+                // 核心逻辑：识别到目标且置信度大于85%
+                // 增加一个isRecognized锁，防止每次循环都触发语音
+                if (className === 'laodaxue' && probability > 0.85 && !isRecognized) {
+                    isRecognized = true; // 上锁
+                    document.getElementById('story-container').style.display = 'block';
+                    document.getElementById('playBtn').disabled = false;
+                    // 自动播放语音
+                    playStory();
+                }
+            }
+        }
+
+        // --- 语音控制函数 ---
+        function playStory() {
+            if (!speech) {
+                alert("抱歉，您的浏览器不支持语音播放功能。");
+                return;
+            }
+
+            // 如果正在播放，先停止
+            if (speech.speaking) {
+                speech.cancel();
+            }
+
+            const text = document.getElementById('story-text').innerText;
+            utterance = new SpeechSynthesisUtterance(text);
+            
+            // 配置语音参数（中文）
+            utterance.lang = 'zh-CN';
+            utterance.rate = 1.0; // 语速
+            utterance.pitch = 1.0; // 音高
+            utterance.volume = 1.0; // 音量
+
+            // 监听语音结束事件，结束后解锁
+            utterance.onend = () => {
+                console.log('语音播放结束');
+                setVoiceButtons(false);
+                // 注意：这里不重置 isRecognized，防止离开镜头再回来又播一遍
+            };
+
+            speech.speak(utterance);
+            setVoiceButtons(true);
+        }
+
+        function pauseStory() {
+            if (speech.speaking && !speech.paused) {
+                speech.pause();
+                setVoiceButtons(false, true); // 暂停状态，启用继续按钮
+            }
+        }
+
+        function resumeStory() {
+            if (speech.paused) {
+                speech.resume();
+                setVoiceButtons(true);
+            }
+        }
+
+        // 辅助函数：控制语音按钮的状态
+        function setVoiceButtons(isPlaying, isPaused = false) {
+            document.getElementById('playBtn').disabled = isPlaying || isPaused;
+            document.getElementById('pauseBtn').disabled = !isPlaying;
+            document.getElementById('resumeBtn').disabled = !isPaused;
+        }
+
+        // --- 重置函数 ---
+        function resetStory() {
+            // 停止语音
+            if (speech.speaking) {
+                speech.cancel();
+            }
+            // 隐藏故事
+            document.getElementById('story-container').style.display = 'none';
+            // 重置按钮状态
+            document.getElementById('playBtn').disabled = true;
+            document.getElementById('pauseBtn').disabled = true;
+            document.getElementById('resumeBtn').disabled = true;
+            // 解锁识别
+            isRecognized = false;
+            // 清空识别结果
+            labelContainer.innerHTML = '';
+            console.log("已重置");
+        }
+
+        // --- 初始化语音引擎 ---
+        // 有些浏览器需要等待语音列表加载完毕
+        window.speechSynthesis.onvoiceschanged = function() {
+            console.log("语音列表已加载");
+        };
+    </script>
+</body>
+</html>
